@@ -1,0 +1,183 @@
+<Window x:Class="SoDecompiler.HelpWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="帮助与关于 · SO Decompiler"
+        Width="620"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource WindowBrush}"
+        Foreground="{DynamicResource TextBrush}"
+        FontFamily="Segoe UI"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        Loaded="HelpWindow_Loaded"
+        Closed="HelpWindow_Closed">
+    <Window.Resources>
+        <Style x:Key="HelpButton" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource SecondaryButtonBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="12,8" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="{DynamicResource PanelHoverBrush}" />
+                                <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="{DynamicResource SecondaryButtonHoverBorderBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonBorder" Property="Opacity" Value="0.8" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="ButtonBorder" Property="Opacity" Value="0.5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="HelpPrimaryButton" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="13,9" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonBorder"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="{DynamicResource AccentHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonBorder" Property="Opacity" Value="0.8" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="{DynamicResource DisabledButtonBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource DisabledButtonTextBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="HelpUrlText" TargetType="TextBox">
+            <Setter Property="IsReadOnly" Value="True" />
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSoftBrush}" />
+            <Setter Property="SelectionBrush" Value="{DynamicResource SelectionBrush}" />
+            <Setter Property="FontFamily" Value="Consolas" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="IBeam" />
+        </Style>
+    </Window.Resources>
+
+    <Border Background="{DynamicResource PanelRaisedBrush}"
+            BorderBrush="{DynamicResource BorderBrush}"
+            BorderThickness="1"
+            CornerRadius="12"
+            Margin="16"
+            Padding="24">
+        <StackPanel>
+            <TextBlock Text="SO Decompiler"
+                       FontSize="22"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextBrush}" />
+            <TextBlock Text="ELF / IFix 分析工作台 · 帮助与关于"
+                       Margin="0,4,0,0"
+                       FontSize="12"
+                       Foreground="{DynamicResource MutedBrush}" />
+            <TextBlock x:Name="VersionText"
+                       Margin="0,16,0,0"
+                       FontSize="13"
+                       Foreground="{DynamicResource TextSoftBrush}" />
+
+            <TextBlock Text="项目仓库"
+                       Margin="0,18,0,6"
+                       FontSize="11"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource MutedBrush}" />
+            <TextBox x:Name="RepositoryUrlText"
+                     Style="{StaticResource HelpUrlText}" />
+            <WrapPanel Margin="0,14,0,0">
+                <Button Content="GitHub 项目主页"
+                        Style="{StaticResource HelpButton}"
+                        Click="OpenProjectPage_Click" />
+                <Button Content="使用说明"
+                        Margin="8,0,0,0"
+                        Style="{StaticResource HelpButton}"
+                        Click="OpenUsage_Click" />
+            </WrapPanel>
+
+            <Border BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="0,1,0,0"
+                    Margin="0,20,0,16" />
+
+            <TextBlock Text="检测新版本"
+                       FontSize="14"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextBrush}" />
+            <TextBlock Text="只查询 GitHub 最新正式发布版；不会自动下载或覆盖文件。"
+                       Margin="0,5,0,0"
+                       FontSize="11"
+                       Foreground="{DynamicResource MutedBrush}"
+                       TextWrapping="Wrap" />
+            <TextBlock x:Name="UpdateStatusText"
+                       Text="点击“检测更新…”查询最新版本。"
+                       Margin="0,14,0,0"
+                       FontSize="13"
+                       Foreground="{DynamicResource MutedBrush}"
+                       TextWrapping="Wrap" />
+            <WrapPanel Margin="0,12,0,0">
+                <Button x:Name="CheckUpdateButton"
+                        Content="检测更新…"
+                        Style="{StaticResource HelpPrimaryButton}"
+                        Click="CheckUpdateButton_Click" />
+                <Button x:Name="OpenReleaseButton"
+                        Content="打开发布页"
+                        Margin="8,0,0,0"
+                        Style="{StaticResource HelpButton}"
+                        Visibility="Collapsed"
+                        Click="OpenReleaseButton_Click" />
+            </WrapPanel>
+
+            <Button Content="关闭"
+                    HorizontalAlignment="Right"
+                    Margin="0,22,0,0"
+                    Style="{StaticResource HelpButton}"
+                    Click="CloseButton_Click" />
+        </StackPanel>
+    </Border>
+</Window>
