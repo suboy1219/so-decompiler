@@ -571,6 +571,166 @@
             </HierarchicalDataTemplate.Triggers>
         </HierarchicalDataTemplate>
 
+        <Style x:Key="CodeTreeItemStyle" TargetType="{x:Type TreeViewItem}">
+            <Setter Property="Foreground" Value="{DynamicResource TextSoftBrush}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type TreeViewItem}">
+                        <StackPanel>
+                            <Border x:Name="HeaderBorder"
+                                    Background="Transparent"
+                                    CornerRadius="6"
+                                    Padding="4,4">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="20" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ToggleButton x:Name="Expander"
+                                                  Width="18"
+                                                  Height="18"
+                                                  Background="Transparent"
+                                                  BorderThickness="0"
+                                                  Focusable="False"
+                                                  Cursor="Hand"
+                                                  IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}}">
+                                        <ToggleButton.Template>
+                                            <ControlTemplate TargetType="ToggleButton">
+                                                <Border x:Name="ExpanderBackground"
+                                                        Background="Transparent"
+                                                        CornerRadius="5">
+                                                    <ContentPresenter HorizontalAlignment="Center"
+                                                                      VerticalAlignment="Center" />
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="ExpanderBackground"
+                                                                Property="Background"
+                                                                Value="{DynamicResource CardBorderBrush}" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </ToggleButton.Template>
+                                        <TextBlock x:Name="ExpanderGlyph"
+                                                   Text="▸"
+                                                   FontSize="12"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TreeGlyphBrush}"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    </ToggleButton>
+                                    <ContentPresenter Grid.Column="1"
+                                                      ContentSource="Header"
+                                                      HorizontalAlignment="Stretch"
+                                                      VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                            <ItemsPresenter x:Name="ItemsHost" Margin="18,0,0,0" />
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsExpanded" Value="False">
+                                <Setter TargetName="ItemsHost" Property="Visibility" Value="Collapsed" />
+                            </Trigger>
+                            <Trigger Property="IsExpanded" Value="True">
+                                <Setter TargetName="ExpanderGlyph" Property="Text" Value="▾" />
+                            </Trigger>
+                            <Trigger Property="HasItems" Value="False">
+                                <Setter TargetName="Expander" Property="Visibility" Value="Hidden" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="HeaderBorder"
+                                        Property="Background"
+                                        Value="{DynamicResource TableRowSelectedBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                    <Condition Property="IsSelected" Value="False" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="HeaderBorder"
+                                        Property="Background"
+                                        Value="{DynamicResource PillBackgroundBrush}" />
+                            </MultiTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <HierarchicalDataTemplate DataType="{x:Type models:CodeTreeNode}"
+                                  ItemsSource="{Binding Children}">
+            <Grid Background="Transparent" ToolTip="{Binding ToolTip}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Border x:Name="CodeKindBadge"
+                        MinWidth="46"
+                        Margin="0,0,7,0"
+                        Padding="5,2"
+                        Background="{DynamicResource BadgeBrush}"
+                        BorderThickness="0"
+                        CornerRadius="4"
+                        VerticalAlignment="Center">
+                    <TextBlock x:Name="CodeKindBadgeText"
+                               Text="{Binding KindText}"
+                               FontSize="9.5"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource BadgeTextBrush}"
+                               HorizontalAlignment="Center" />
+                </Border>
+                <TextBlock Grid.Column="1"
+                           Text="{Binding DisplayName}"
+                           FontFamily="Consolas"
+                           FontSize="12"
+                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type TreeViewItem}}}"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2"
+                           Text="{Binding LineText}"
+                           Margin="8,0,2,0"
+                           FontFamily="Consolas"
+                           FontSize="10"
+                           Foreground="{DynamicResource MutedBrush}"
+                           VerticalAlignment="Center" />
+            </Grid>
+            <HierarchicalDataTemplate.Triggers>
+                <DataTrigger Binding="{Binding KindKey}" Value="namespace">
+                    <Setter TargetName="CodeKindBadge"
+                            Property="Background"
+                            Value="{DynamicResource BadgeLocalBrush}" />
+                    <Setter TargetName="CodeKindBadge"
+                            Property="BorderBrush"
+                            Value="{DynamicResource BorderBrush}" />
+                    <Setter TargetName="CodeKindBadge" Property="BorderThickness" Value="1" />
+                    <Setter TargetName="CodeKindBadgeText"
+                            Property="Foreground"
+                            Value="{DynamicResource TextSoftBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding KindKey}" Value="member">
+                    <Setter TargetName="CodeKindBadge"
+                            Property="Background"
+                            Value="{DynamicResource BadgeExportBrush}" />
+                    <Setter TargetName="CodeKindBadgeText"
+                            Property="Foreground"
+                            Value="{DynamicResource GreenBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding KindKey}" Value="field">
+                    <Setter TargetName="CodeKindBadge"
+                            Property="Background"
+                            Value="{DynamicResource BadgeImportBrush}" />
+                    <Setter TargetName="CodeKindBadgeText"
+                            Property="Foreground"
+                            Value="{DynamicResource CyanBrush}" />
+                </DataTrigger>
+            </HierarchicalDataTemplate.Triggers>
+        </HierarchicalDataTemplate>
+
         <Style TargetType="{x:Type ToolTip}">
             <Setter Property="Background" Value="{DynamicResource TooltipBackgroundBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
@@ -627,7 +787,7 @@
                                    FontSize="17"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextBrush}" />
-                        <TextBlock Text="ELF / IFix 分析工作台"
+                        <TextBlock Text="ELF / PE / IFix 分析工作台"
                                    Margin="0,2,0,0"
                                    FontSize="11"
                                    Foreground="{DynamicResource MutedBrush}" />
@@ -649,7 +809,7 @@
                                FontSize="11.5"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource TextSoftBrush}" />
-                    <TextBlock Text="ELF · IFIX PATCH"
+                    <TextBlock Text="ELF · PE · IFIX PATCH"
                                HorizontalAlignment="Right"
                                FontSize="9"
                                FontWeight="SemiBold"
@@ -689,13 +849,13 @@
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center" />
                             </Border>
-                            <TextBlock Text="拖入 .so 或 IFix 补丁"
+                            <TextBlock Text="拖入 .so / .dll / .exe / 补丁"
                                        Margin="0,11,0,0"
                                        FontSize="13"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextBrush}"
                                        HorizontalAlignment="Center" />
-                            <TextBlock Text="支持 ELF 32/64 位 · IFIXPKG1"
+                            <TextBlock Text="支持 ELF · PE / .NET DLL/EXE · IFIXPKG1"
                                        Margin="0,5,0,0"
                                        FontSize="10.5"
                                        Foreground="{DynamicResource MutedBrush}"
@@ -721,7 +881,7 @@
                                 Background="{DynamicResource FileIconBackgroundBrush}"
                                 VerticalAlignment="Center">
                             <TextBlock x:Name="SelectedFileKindText"
-                                       Text="ELF"
+                                       Text="BIN"
                                        FontFamily="Consolas"
                                        FontSize="8"
                                        FontWeight="Bold"
@@ -746,7 +906,7 @@
 
                 <StackPanel Grid.Row="4" Margin="0,16,0,0">
                     <Button x:Name="BrowseButton"
-                            Content="选择 .so / 补丁"
+                            Content="选择 .so / .dll / .exe / 补丁"
                             Height="40"
                             Style="{StaticResource SecondaryButton}"
                             Click="BrowseButton_Click" />
@@ -960,7 +1120,7 @@
                                    Foreground="{DynamicResource TextBrush}"
                                    TextTrimming="CharacterEllipsis" />
                         <TextBlock x:Name="TitlePathText"
-                                   Text="选择或拖入 ELF 共享库或 IFix 补丁，开始静态分析"
+                                   Text="选择或拖入 .so / .dll / .exe 或 IFix 补丁，开始静态分析"
                                    Margin="0,5,0,0"
                                    FontSize="11"
                                    Foreground="{DynamicResource MutedBrush}"
@@ -1034,7 +1194,7 @@
                                         BorderThickness="1"
                                         HorizontalAlignment="Center">
                                     <Grid>
-                                        <TextBlock Text=".so"
+                                        <TextBlock Text="BIN"
                                                    FontFamily="Consolas"
                                                    FontSize="20"
                                                    FontWeight="Bold"
@@ -1044,14 +1204,14 @@
                                     </Grid>
                                 </Border>
                                 <TextBlock x:Name="OverviewEmptyTitle"
-                                           Text="选择一个 ELF 共享库或 IFix 补丁"
+                                           Text="选择一个 ELF / PE / .NET 文件或 IFix 补丁"
                                            Margin="0,18,0,0"
                                            FontSize="18"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextBrush}"
                                            HorizontalAlignment="Center" />
                                 <TextBlock x:Name="OverviewEmptyDetail"
-                                           Text="静态解析 ELF 元数据，或还原 IFix 补丁的方法、IL 与伪 C#。"
+                                           Text="静态解析 ELF / PE / .NET 元数据；原生代码生成 C 伪代码，.NET 程序集还原 C#，或解析 IFix 补丁。"
                                            Margin="0,8,0,0"
                                            FontSize="12"
                                            Foreground="{DynamicResource MutedBrush}"
@@ -1110,7 +1270,7 @@
                                     <Border Style="{StaticResource CardStyle}" Margin="0,0,7,0">
                                         <StackPanel>
                                             <Grid>
-                                                <TextBlock Text="动态依赖" Style="{StaticResource SectionTitle}" />
+                                                <TextBlock x:Name="DependencyTitleText" Text="动态依赖" Style="{StaticResource SectionTitle}" />
                                                 <TextBlock x:Name="DependencyCountText"
                                                            HorizontalAlignment="Right"
                                                            FontFamily="Consolas"
@@ -1237,13 +1397,13 @@
                                                            ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                                                 <TextBlock Text="入口点" Style="{StaticResource CaptionText}" Margin="0,13,0,0" />
                                                 <TextBlock x:Name="EntryText" Text="—" Margin="0,5,0,0" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource TextSoftBrush}" />
-                                                <TextBlock Text="BUILD ID" Style="{StaticResource CaptionText}" Margin="0,13,0,0" />
+                                                <TextBlock x:Name="BuildIdLabelText" Text="BUILD ID" Style="{StaticResource CaptionText}" Margin="0,13,0,0" />
                                                 <TextBlock x:Name="BuildIdText" Text="—" Margin="0,5,0,0" FontFamily="Consolas" FontSize="10.5" Foreground="{DynamicResource TextSoftBrush}" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="2">
-                                                <TextBlock Text="SONAME" Style="{StaticResource CaptionText}" />
+                                                <TextBlock x:Name="SonameLabelText" Text="SONAME" Style="{StaticResource CaptionText}" />
                                                 <TextBlock x:Name="SonameText" Text="—" Margin="0,5,0,0" FontFamily="Consolas" FontSize="10.5" Foreground="{DynamicResource TextSoftBrush}" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Text="RUNPATH" Style="{StaticResource CaptionText}" Margin="0,13,0,0" />
+                                                <TextBlock x:Name="RunpathLabelText" Text="RUNPATH" Style="{StaticResource CaptionText}" Margin="0,13,0,0" />
                                                 <TextBlock x:Name="RunpathText" Text="—" Margin="0,5,0,0" FontFamily="Consolas" FontSize="10.5" Foreground="{DynamicResource TextSoftBrush}" TextTrimming="CharacterEllipsis" />
                                                 <TextBlock Text="ABI / 结构" Style="{StaticResource CaptionText}" Margin="0,13,0,0" />
                                                 <TextBlock x:Name="AbiText" Text="—" Margin="0,5,0,0" FontSize="10.5" Foreground="{DynamicResource TextSoftBrush}" />
@@ -1256,7 +1416,7 @@
                     </Grid>
                 </TabItem>
 
-                <TabItem x:Name="CodeTab" Header="C 伪代码">
+                <TabItem x:Name="CodeTab" Header="反编译代码">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -1305,47 +1465,191 @@
                                 </StackPanel>
                             </Grid>
                         </Border>
-                        <Border Grid.Row="1"
-                                Margin="0,11,0,0"
-                                Background="{DynamicResource EditorBackgroundBrush}"
-                                BorderBrush="{DynamicResource BorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="10"
-                                ClipToBounds="True">
-                            <Grid>
-                                <avalonEdit:TextEditor x:Name="CodeEditor"
-                                                       Visibility="Collapsed"
-                                                       ShowLineNumbers="True"
-                                                       FontFamily="Consolas"
-                                                       FontSize="12.5"
-                                                       Background="{DynamicResource EditorBackgroundBrush}"
-                                                       Foreground="{DynamicResource EditorTextBrush}"
-                                                       Padding="10"
-                                                       IsReadOnly="True"
-                                                       HorizontalScrollBarVisibility="Auto"
-                                                       VerticalScrollBarVisibility="Auto" />
-                                <StackPanel x:Name="CodeEmptyState"
-                                            HorizontalAlignment="Center"
-                                            VerticalAlignment="Center">
-                                    <TextBlock Text="{}{ }"
-                                               FontFamily="Consolas"
-                                               FontSize="34"
-                                               Foreground="{DynamicResource CodeEmptyIconBrush}"
-                                               HorizontalAlignment="Center" />
-                                    <TextBlock Text="尚未生成 C 伪代码"
-                                               Margin="0,12,0,0"
-                                               FontSize="14"
-                                               FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextSoftBrush}"
-                                               HorizontalAlignment="Center" />
-                                    <TextBlock Text="载入 .so 文件后点击左侧“开始反编译”"
-                                               Margin="0,6,0,0"
-                                               FontSize="11"
-                                               Foreground="{DynamicResource MutedBrush}"
-                                               HorizontalAlignment="Center" />
-                                </StackPanel>
-                            </Grid>
-                        </Border>
+                        <Grid x:Name="CodeBodyGrid"
+                              Grid.Row="1"
+                              Margin="0,11,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition x:Name="CodeStructureColumn"
+                                                  Width="0"
+                                                  MinWidth="0" />
+                                <ColumnDefinition x:Name="CodeStructureSplitterColumn"
+                                                  Width="0" />
+                                <ColumnDefinition Width="*"
+                                                  MinWidth="320" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border x:Name="CodeStructurePanel"
+                                    Grid.Column="0"
+                                    Visibility="Collapsed"
+                                    Background="{DynamicResource PanelRaisedBrush}"
+                                    BorderBrush="{DynamicResource BorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    ClipToBounds="True">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                    </Grid.RowDefinitions>
+
+                                    <Grid Margin="11,9,7,7">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="代码结构"
+                                                       FontSize="12"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextSoftBrush}" />
+                                            <TextBlock x:Name="CodeOutlineCountText"
+                                                       Text="0 项"
+                                                       Margin="8,0,0,0"
+                                                       FontSize="10"
+                                                       Foreground="{DynamicResource MutedBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2"
+                                                    Orientation="Horizontal"
+                                                    VerticalAlignment="Center">
+                                            <Button x:Name="CodeOutlineExpandAllButton"
+                                                    Content="展开"
+                                                    Style="{StaticResource GhostButton}"
+                                                    FontSize="10.5"
+                                                    Padding="6,3"
+                                                    IsEnabled="False"
+                                                    ToolTip="展开全部节点"
+                                                    Click="CodeOutlineExpandAllButton_Click" />
+                                            <Button x:Name="CodeOutlineCollapseAllButton"
+                                                    Content="折叠"
+                                                    Style="{StaticResource GhostButton}"
+                                                    FontSize="10.5"
+                                                    Padding="6,3"
+                                                    Margin="1,0,0,0"
+                                                    IsEnabled="False"
+                                                    ToolTip="折叠全部节点"
+                                                    Click="CodeOutlineCollapseAllButton_Click" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Grid Grid.Row="1" Margin="10,0,10,8">
+                                        <TextBox x:Name="CodeOutlineFilterBox"
+                                                 Style="{StaticResource SearchBox}"
+                                                 FontSize="11.5"
+                                                 Padding="9,6"
+                                                 AutomationProperties.Name="筛选代码结构"
+                                                 TextChanged="CodeOutlineFilterBox_TextChanged"
+                                                 ToolTip="按命名空间、类型、成员名称或签名筛选" />
+                                        <TextBlock Text="搜索类型 / 方法…"
+                                                   Margin="10,0"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource FilterPlaceholderBrush}"
+                                                   VerticalAlignment="Center"
+                                                   IsHitTestVisible="False">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Text, ElementName=CodeOutlineFilterBox}" Value="">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+
+                                    <Grid Grid.Row="2">
+                                        <TreeView x:Name="CodeTreeView"
+                                                  Background="Transparent"
+                                                  BorderThickness="0"
+                                                  Padding="6,2,6,8"
+                                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                  ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                                  VirtualizingStackPanel.IsVirtualizing="True"
+                                                  VirtualizingStackPanel.VirtualizationMode="Recycling"
+                                                  ItemContainerStyle="{StaticResource CodeTreeItemStyle}"
+                                                  SelectedItemChanged="CodeTreeView_SelectedItemChanged"
+                                                  PreviewMouseLeftButtonDown="CodeTreeView_PreviewMouseLeftButtonDown" />
+                                        <TextBlock x:Name="CodeTreeEmptyText"
+                                                   Text="生成代码后显示结构"
+                                                   Margin="18"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource MutedBrush}"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center"
+                                                   TextAlignment="Center"
+                                                   TextWrapping="Wrap"
+                                                   IsHitTestVisible="False" />
+                                    </Grid>
+                                </Grid>
+                            </Border>
+
+                            <GridSplitter x:Name="CodeStructureSplitter"
+                                          Grid.Column="1"
+                                          Visibility="Collapsed"
+                                          Width="10"
+                                          HorizontalAlignment="Stretch"
+                                          VerticalAlignment="Stretch"
+                                          Background="Transparent"
+                                          Cursor="SizeWE"
+                                          ResizeDirection="Columns"
+                                          ResizeBehavior="PreviousAndNext">
+                                <GridSplitter.Template>
+                                    <ControlTemplate TargetType="{x:Type GridSplitter}">
+                                        <Grid Background="Transparent">
+                                            <Border Width="1"
+                                                    Margin="0,8"
+                                                    Background="{DynamicResource BorderBrush}"
+                                                    HorizontalAlignment="Center" />
+                                        </Grid>
+                                    </ControlTemplate>
+                                </GridSplitter.Template>
+                            </GridSplitter>
+
+                            <Border Grid.Column="2"
+                                    Background="{DynamicResource EditorBackgroundBrush}"
+                                    BorderBrush="{DynamicResource BorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    ClipToBounds="True">
+                                <Grid>
+                                    <avalonEdit:TextEditor x:Name="CodeEditor"
+                                                           Visibility="Collapsed"
+                                                           ShowLineNumbers="True"
+                                                           FontFamily="Consolas"
+                                                           FontSize="12.5"
+                                                           Background="{DynamicResource EditorBackgroundBrush}"
+                                                           Foreground="{DynamicResource EditorTextBrush}"
+                                                           Padding="10"
+                                                           IsReadOnly="True"
+                                                           HorizontalScrollBarVisibility="Auto"
+                                                           VerticalScrollBarVisibility="Auto" />
+                                    <StackPanel x:Name="CodeEmptyState"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center">
+                                        <TextBlock Text="{}{ }"
+                                                   FontFamily="Consolas"
+                                                   FontSize="34"
+                                                   Foreground="{DynamicResource CodeEmptyIconBrush}"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock Text="尚未生成反编译结果"
+                                                   Margin="0,12,0,0"
+                                                   FontSize="14"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextSoftBrush}"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock Text="载入 .so / .dll / .exe 文件后点击左侧“开始反编译”"
+                                                   Margin="0,6,0,0"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource MutedBrush}"
+                                                   HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </Grid>
                     </Grid>
                 </TabItem>
 

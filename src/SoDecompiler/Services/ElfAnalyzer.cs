@@ -43,7 +43,7 @@ public static class ElfAnalyzer
     private const ulong DtGnuHash = 0x6ffffef5;
     private const ulong DtFlags1 = 0x6ffffffb;
 
-    public static async Task<ElfAnalysis> AnalyzeAsync(string path, CancellationToken cancellationToken)
+    public static async Task<BinaryAnalysis> AnalyzeAsync(string path, CancellationToken cancellationToken)
     {
         var fileInfo = new FileInfo(path);
         if (!fileInfo.Exists)
@@ -68,7 +68,7 @@ public static class ElfAnalyzer
             .ConfigureAwait(false);
     }
 
-    private static ElfAnalysis Analyze(string path, long fileSize, byte[] data, CancellationToken cancellationToken)
+    private static BinaryAnalysis Analyze(string path, long fileSize, byte[] data, CancellationToken cancellationToken)
     {
         if (data.Length < 52 ||
             data[0] != 0x7f ||
@@ -152,12 +152,13 @@ public static class ElfAnalyzer
 
         string sha256 = Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
 
-        var analysis = new ElfAnalysis
+        var analysis = new BinaryAnalysis
         {
             FilePath = path,
             FileName = Path.GetFileName(path),
             FileSize = fileSize,
             Sha256 = sha256,
+            BinaryFormat = "ELF",
             Is64Bit = is64Bit,
             IsLittleEndian = littleEndian,
             Architecture = DescribeArchitecture(machine, is64Bit),

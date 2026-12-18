@@ -9,16 +9,17 @@
     <RootNamespace>SoDecompiler</RootNamespace>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.0.0</Version>
-    <AssemblyVersion>1.0.0.0</AssemblyVersion>
-    <FileVersion>1.0.0.0</FileVersion>
+    <Version>1.1.0</Version>
+    <AssemblyVersion>1.1.0.0</AssemblyVersion>
+    <FileVersion>1.1.0.0</FileVersion>
     <Product>SO Decompiler</Product>
-    <Description>Windows desktop ELF shared-object decompiler and Tencent InjectFix patch analyzer.</Description>
+    <Description>Windows desktop ELF/PE/.NET binary decompiler and Tencent InjectFix patch analyzer.</Description>
     <SatelliteResourceLanguages>en;zh-Hans</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="AvalonEdit" Version="6.3.1.120" />
+    <PackageReference Include="ICSharpCode.Decompiler" Version="11.3.0.10298" />
   </ItemGroup>
 
   <ItemGroup>

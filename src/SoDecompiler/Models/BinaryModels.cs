@@ -3,12 +3,13 @@ using System.IO;
 
 namespace SoDecompiler.Models;
 
-public sealed class ElfAnalysis
+public sealed class BinaryAnalysis
 {
     public required string FilePath { get; init; }
     public required string FileName { get; init; }
     public required long FileSize { get; init; }
     public required string Sha256 { get; init; }
+    public string BinaryFormat { get; init; } = "ELF";
     public required bool Is64Bit { get; init; }
     public required bool IsLittleEndian { get; init; }
     public required string Architecture { get; init; }
@@ -20,6 +21,11 @@ public sealed class ElfAnalysis
     public required int SectionCount { get; init; }
     public required int SegmentCount { get; init; }
     public required bool HasDebugInfo { get; init; }
+    public ulong ImageBase { get; init; }
+    public string? Subsystem { get; init; }
+    public string? PdbPath { get; init; }
+    public bool IsManaged { get; init; }
+    public bool IsManagedIlOnly { get; init; }
     public string? Soname { get; init; }
     public string? RunPath { get; init; }
     public string? RPath { get; init; }
@@ -38,11 +44,13 @@ public sealed class ElfAnalysis
     public DateTime AnalyzedAt { get; init; } = DateTime.Now;
 
     public string FileSizeText => FileSizeFormatter.Format(FileSize);
-    public string ElfClassText => Is64Bit ? "ELF64" : "ELF32";
+    public string ClassText => BinaryFormat == "PE"
+        ? (Is64Bit ? "PE32+" : "PE32")
+        : (Is64Bit ? "ELF64" : "ELF32");
     public string EndiannessText => IsLittleEndian ? "Little Endian" : "Big Endian";
     public string EntryPointHex => FormatAddress(EntryPoint, Is64Bit);
     public string Sha256Short => Sha256.Length > 24 ? $"{Sha256[..24]}…" : Sha256;
-    public string ArchitectureLine => $"{ElfClassText} · {EndiannessText}";
+    public string ArchitectureLine => $"{ClassText} · {EndiannessText}";
     public string SymbolSummary => $"{ImportCount} 个导入 · {ExportCount} 个导出";
     public string DependencySummary => $"{NeededLibraries.Count} 个动态依赖";
 
@@ -63,9 +71,9 @@ public sealed class SymbolInfo
     public required bool Is64Bit { get; init; }
     public required string Source { get; init; }
 
-    public string Address => Value == 0 ? "—" : ElfAnalysis.FormatAddress(Value, Is64Bit);
+    public string Address => Value == 0 ? "—" : BinaryAnalysis.FormatAddress(Value, Is64Bit);
     public string SizeText => Size == 0 ? "—" : Size.ToString("N0", CultureInfo.CurrentCulture);
-    public string SearchText => $"{Name} {Direction} {TypeName} {Binding}".ToLowerInvariant();
+    public string SearchText => $"{Name} {Direction} {TypeName} {Binding} {Source}".ToLowerInvariant();
 }
 
 public sealed class SectionInfo
@@ -78,8 +86,13 @@ public sealed class SectionInfo
     public required ulong Offset { get; init; }
     public required ulong Size { get; init; }
     public required bool Is64Bit { get; init; }
+    public ulong FileSize { get; init; }
+    public bool HasFileData { get; init; } = true;
 
-    public string AddressText => Address == 0 ? "—" : ElfAnalysis.FormatAddress(Address, Is64Bit);
+    public ulong ScanSize => !HasFileData
+        ? 0
+        : FileSize > 0 ? Math.Min(Size, FileSize) : Size;
+    public string AddressText => Address == 0 ? "—" : BinaryAnalysis.FormatAddress(Address, Is64Bit);
     public string OffsetText => $"0x{Offset:X}";
     public string SizeText => Size.ToString("N0", CultureInfo.CurrentCulture);
 }
@@ -96,7 +109,7 @@ public sealed class SegmentInfo
     public required ulong Alignment { get; init; }
     public required bool Is64Bit { get; init; }
 
-    public string VirtualAddressText => ElfAnalysis.FormatAddress(VirtualAddress, Is64Bit);
+    public string VirtualAddressText => BinaryAnalysis.FormatAddress(VirtualAddress, Is64Bit);
     public string OffsetText => $"0x{Offset:X}";
     public string FileSizeText => FileSize.ToString("N0", CultureInfo.CurrentCulture);
     public string MemorySizeText => MemorySize.ToString("N0", CultureInfo.CurrentCulture);

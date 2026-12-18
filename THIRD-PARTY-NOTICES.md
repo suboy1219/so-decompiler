@@ -27,6 +27,15 @@
 - License: MIT
 - Copyright: 2000-2025 AlphaSierraPapa for the SharpDevelop Team
 
+## ICSharpCode.Decompiler 11.3.0.10298
+
+- Project: https://github.com/icsharpcode/ILSpy
+- Version: 11.3.0.10298
+- License: MIT
+- Copyright: 2011-2026 AlphaSierraPapa
+- 使用方式：作为内置 ILSpy 反编译引擎，将 .NET/CLI 程序集还原为 C# 源码。
+- 依赖组件：System.Collections.Immutable 9.0.0 与 System.Reflection.Metadata 9.0.0（MIT License，.NET Foundation and Contributors）。
+
 ## Tencent InjectFix
 
 - Project: https://github.com/Tencent/InjectFix

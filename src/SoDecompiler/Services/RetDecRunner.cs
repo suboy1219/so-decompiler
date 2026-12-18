@@ -51,7 +51,7 @@ public sealed class RetDecRunner
         string stagingRoot = GetStagingRoot();
         string stagingDirectory = Path.Combine(stagingRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stagingDirectory);
-        string stagedInput = Path.Combine(stagingDirectory, "input.so");
+        string stagedInput = Path.Combine(stagingDirectory, "input" + GetStagedExtension(inputPath));
         string stagedOutput = Path.Combine(stagingDirectory, "result.c");
 
         var startInfo = new ProcessStartInfo
@@ -309,6 +309,16 @@ public sealed class RetDecRunner
     }
 
     private static bool IsAsciiPath(string path) => path.All(character => character < 128);
+
+    private static string GetStagedExtension(string inputPath) =>
+        Path.GetExtension(inputPath).ToLowerInvariant() switch
+        {
+            ".dll" => ".dll",
+            ".exe" => ".exe",
+            ".sys" => ".sys",
+            ".efi" => ".efi",
+            _ => ".so"
+        };
 
     private static void TryDeleteDirectory(string directory, string allowedRoot)
     {

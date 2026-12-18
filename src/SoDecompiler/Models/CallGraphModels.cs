@@ -117,7 +117,7 @@ public sealed class CallGraphFunction
     public required string DirectionKey { get; init; }
     public required string Source { get; init; }
 
-    public string AddressText => Address == 0 ? "—" : ElfAnalysis.FormatAddress(Address, Is64Bit);
+    public string AddressText => Address == 0 ? "—" : BinaryAnalysis.FormatAddress(Address, Is64Bit);
     public string SizeText => Size == 0 ? "—" : Size.ToString("N0", CultureInfo.CurrentCulture);
     public string KindText => IsImport
         ? "导入"
@@ -141,8 +141,9 @@ public sealed class CallGraphEdge
     {
         "tail" => "尾调用",
         "plt" => "PLT 导入",
+        "iat" => "IAT 导入",
         _ => "调用"
     };
 
-    public string CallSiteText => ElfAnalysis.FormatAddress(CallSite, Is64Bit);
+    public string CallSiteText => BinaryAnalysis.FormatAddress(CallSite, Is64Bit);
 }

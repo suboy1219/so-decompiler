@@ -115,7 +115,7 @@
                        FontSize="22"
                        FontWeight="SemiBold"
                        Foreground="{DynamicResource TextBrush}" />
-            <TextBlock Text="ELF / IFix 分析工作台 · 帮助与关于"
+            <TextBlock Text="ELF / PE / .NET / IFix 分析工作台 · 帮助与关于"
                        Margin="0,4,0,0"
                        FontSize="12"
                        Foreground="{DynamicResource MutedBrush}" />

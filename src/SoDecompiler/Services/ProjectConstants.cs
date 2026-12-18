@@ -12,7 +12,7 @@ public static class ProjectConstants
     public const string LatestReleasePage = RepositoryUrl + "/releases/latest";
 
     public static Version CurrentVersion =>
-        Assembly.GetEntryAssembly()?.GetName().Version ?? new Version(1, 0, 0, 0);
+        Assembly.GetEntryAssembly()?.GetName().Version ?? new Version(1, 1, 0, 0);
 
     public static string CurrentVersionText => FormatVersion(CurrentVersion);
 

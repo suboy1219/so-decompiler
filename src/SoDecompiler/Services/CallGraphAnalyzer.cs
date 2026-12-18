@@ -10,8 +10,13 @@ public static class CallGraphAnalyzer
     private const int MaxPltEntries = 20_000;
     private const int MaxScanBytes = 96 * 1024 * 1024;
 
-    public static CallGraph Build(byte[] data, ElfAnalysis analysis, CancellationToken cancellationToken)
+    public static CallGraph Build(byte[] data, BinaryAnalysis analysis, CancellationToken cancellationToken)
     {
+        if (analysis.BinaryFormat == "PE")
+        {
+            return BuildPe(data, analysis, cancellationToken);
+        }
+
         var functions = BuildFunctions(analysis);
         if (!IsSupported(analysis.Machine))
         {
@@ -71,7 +76,269 @@ public static class CallGraphAnalyzer
         };
     }
 
-    private static List<CallGraphFunction> BuildFunctions(ElfAnalysis analysis)
+    private static CallGraph BuildPe(byte[] data, BinaryAnalysis analysis, CancellationToken cancellationToken)
+    {
+        if (analysis.IsManaged)
+        {
+            return new CallGraph
+            {
+                Functions = [],
+                Imports = [],
+                Roots = [],
+                Edges = [],
+                IsSupported = false,
+                Note = "这是 .NET/CLI 托管程序集，调用树不解析 IL；请点击“开始反编译”生成 C# 代码。"
+            };
+        }
+
+        var functions = BuildFunctions(analysis);
+        if (!IsPeSupported(analysis.Machine))
+        {
+            return new CallGraph
+            {
+                Functions = functions,
+                Imports = [],
+                Roots = BuildRoots(functions),
+                Edges = [],
+                IsSupported = false,
+                Note = $"{analysis.Architecture} PE 暂不支持自动调用图，仍可查看符号和反汇编。"
+            };
+        }
+
+        var importBySlot = new Dictionary<ulong, CallGraphFunction>();
+        var imports = new List<CallGraphFunction>();
+        foreach (SymbolInfo symbol in analysis.Symbols
+            .Where(s => s.DirectionKey == "import" && s.Value != 0)
+            .OrderBy(s => s.Value))
+        {
+            if (importBySlot.ContainsKey(symbol.Value))
+            {
+                continue;
+            }
+
+            var import = new CallGraphFunction
+            {
+                Name = symbol.Name,
+                DisplayName = CppDemangler.Demangle(symbol.Name),
+                Address = symbol.Value,
+                Size = 0,
+                Is64Bit = analysis.Is64Bit,
+                IsImport = true,
+                DirectionKey = "import",
+                Source = symbol.Source
+            };
+            importBySlot[symbol.Value] = import;
+            imports.Add(import);
+        }
+
+        var importTargets = new Dictionary<ulong, CallGraphFunction>(importBySlot);
+        ScanPeImportThunks(data, analysis, importBySlot, importTargets, cancellationToken);
+
+        var functionIndex = new FunctionIndex(functions);
+        var edges = ScanPeCalls(
+            data,
+            analysis,
+            functionIndex,
+            importTargets,
+            cancellationToken,
+            out int unresolved);
+
+        return new CallGraph
+        {
+            Functions = functions,
+            Imports = imports
+                .OrderBy(f => f.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .ToList(),
+            Roots = BuildRoots(functions),
+            Edges = edges,
+            IsSupported = true,
+            Note = DescribePeAnalysisMode(analysis),
+            UnresolvedCallCount = unresolved
+        };
+    }
+
+    private static void ScanPeImportThunks(
+        byte[] data,
+        BinaryAnalysis analysis,
+        Dictionary<ulong, CallGraphFunction> importBySlot,
+        Dictionary<ulong, CallGraphFunction> importTargets,
+        CancellationToken cancellationToken)
+    {
+        int scannedBytes = 0;
+        foreach (SectionInfo section in analysis.Sections.Where(IsExecutableSection))
+        {
+            ulong scanSpan = section.ScanSize;
+            if (scanSpan == 0 || section.Offset >= (ulong)data.Length)
+            {
+                continue;
+            }
+
+            int length = (int)Math.Min(scanSpan, (ulong)data.Length - section.Offset);
+            length = Math.Min(length, MaxScanBytes - scannedBytes);
+            if (length <= 0)
+            {
+                break;
+            }
+
+            scannedBytes += length;
+            for (int index = 0; index + 6 <= length; index++)
+            {
+                if ((index & 0xffff) == 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
+                int absolute = (int)section.Offset + index;
+                if (data[absolute] != 0xFF || data[absolute + 1] != 0x25)
+                {
+                    continue;
+                }
+
+                if (!TryReadI32(data, (ulong)absolute + 2, true, out int displacement))
+                {
+                    break;
+                }
+
+                ulong callSite = section.Address + (ulong)index;
+                if (TryResolvePeImport(analysis, callSite, displacement, importBySlot, out var import))
+                {
+                    importTargets.TryAdd(callSite, import);
+                    index += 5;
+                }
+            }
+        }
+    }
+
+    private static List<CallGraphEdge> ScanPeCalls(
+        byte[] data,
+        BinaryAnalysis analysis,
+        FunctionIndex functions,
+        Dictionary<ulong, CallGraphFunction> importTargets,
+        CancellationToken cancellationToken,
+        out int unresolved)
+    {
+        var accumulators = new Dictionary<(ulong Caller, ulong Callee, string Kind), EdgeAccumulator>();
+        unresolved = 0;
+        int scannedBytes = 0;
+        foreach (SectionInfo section in analysis.Sections.Where(IsExecutableSection))
+        {
+            ulong scanSpan = section.ScanSize;
+            if (scanSpan == 0 || section.Offset >= (ulong)data.Length)
+            {
+                continue;
+            }
+
+            int length = (int)Math.Min(scanSpan, (ulong)data.Length - section.Offset);
+            length = Math.Min(length, MaxScanBytes - scannedBytes);
+            if (length <= 0)
+            {
+                break;
+            }
+
+            scannedBytes += length;
+            ScanPeSection(data, analysis, section, length, functions, importTargets,
+                accumulators, cancellationToken, ref unresolved);
+            if (accumulators.Count >= MaxEdges)
+            {
+                break;
+            }
+        }
+
+        return accumulators.Values
+            .Select(edge => new CallGraphEdge
+            {
+                Caller = edge.Caller,
+                Callee = edge.Callee,
+                CallSite = edge.CallSite,
+                Kind = edge.Kind,
+                Count = edge.Count,
+                Is64Bit = analysis.Is64Bit
+            })
+            .OrderBy(edge => edge.Caller.Address)
+            .ThenBy(edge => edge.CallSite)
+            .ToList();
+    }
+
+    private static void ScanPeSection(
+        byte[] data,
+        BinaryAnalysis analysis,
+        SectionInfo section,
+        int length,
+        FunctionIndex functions,
+        Dictionary<ulong, CallGraphFunction> importTargets,
+        Dictionary<(ulong Caller, ulong Callee, string Kind), EdgeAccumulator> accumulators,
+        CancellationToken cancellationToken,
+        ref int unresolved)
+    {
+        for (int index = 0; index < length; index++)
+        {
+            if ((index & 0xffff) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            int absolute = (int)section.Offset + index;
+            byte opcode = data[absolute];
+            ulong callSite = section.Address + (ulong)index;
+            if ((opcode is 0xE8 or 0xE9) && index + 5 <= length)
+            {
+                if (TryReadI32(data, (ulong)absolute + 1, true, out int displacement))
+                {
+                    ulong target = unchecked((ulong)((long)callSite + 5 + displacement));
+                    AddEdge(callSite, target, opcode == 0xE8 ? "call" : "tail",
+                        functions, importTargets, "iat", accumulators, ref unresolved);
+                }
+
+                index += 4;
+            }
+            else if (opcode == 0xEB && index + 2 <= length)
+            {
+                sbyte displacement = unchecked((sbyte)data[absolute + 1]);
+                ulong target = unchecked((ulong)((long)callSite + 2 + displacement));
+                AddEdge(callSite, target, "tail", functions, importTargets, "iat",
+                    accumulators, ref unresolved);
+                index += 1;
+            }
+            else if (opcode == 0xFF && index + 6 <= length &&
+                     data[absolute + 1] is 0x15 or 0x25)
+            {
+                int displacement = BinaryPrimitives.ReadInt32LittleEndian(
+                    data.AsSpan(absolute + 2, 4));
+                if (TryResolvePeImport(analysis, callSite, displacement, importTargets, out var import))
+                {
+                    AddEdge(callSite, import.Address,
+                        data[absolute + 1] == 0x15 ? "iat" : "tail",
+                        functions, importTargets, "iat", accumulators, ref unresolved);
+                }
+
+                index += 5;
+            }
+        }
+    }
+
+    private static bool TryResolvePeImport(
+        BinaryAnalysis analysis,
+        ulong instructionAddress,
+        int displacement,
+        Dictionary<ulong, CallGraphFunction> importTargets,
+        out CallGraphFunction import)
+    {
+        if (analysis.Is64Bit)
+        {
+            ulong slot = unchecked((ulong)((long)instructionAddress + 6 + displacement));
+            return importTargets.TryGetValue(slot, out import!);
+        }
+
+        uint absolute = unchecked((uint)displacement);
+        if (importTargets.TryGetValue(absolute, out import!))
+        {
+            return true;
+        }
+
+        return importTargets.TryGetValue(analysis.ImageBase + absolute, out import!);
+    }
+
+    private static List<CallGraphFunction> BuildFunctions(BinaryAnalysis analysis)
     {
         var grouped = analysis.Symbols
             .Where(s => s.TypeName == "FUNC" && s.DirectionKey != "import" && s.Value != 0)
@@ -119,7 +386,7 @@ public static class CallGraphAnalyzer
                 Is64Bit = analysis.Is64Bit,
                 IsImport = false,
                 DirectionKey = "local",
-                Source = "ELF"
+                Source = analysis.BinaryFormat
             });
             functions = functions.OrderBy(f => f.Address).ToList();
         }
@@ -129,7 +396,7 @@ public static class CallGraphAnalyzer
 
     private static List<(SymbolInfo Symbol, ulong Size)> InferRanges(
         List<SymbolInfo> symbols,
-        ElfAnalysis analysis)
+        BinaryAnalysis analysis)
     {
         ulong executableEnd = analysis.Sections
             .Where(s => s.Flags.Contains('X') && s.Size > 0)
@@ -172,6 +439,15 @@ public static class CallGraphAnalyzer
         }
 
         roots = functions
+            .Where(f => !f.IsImport && f.Source != "PDATA")
+            .OrderBy(f => f.Address)
+            .ToList();
+        if (roots.Count > 0)
+        {
+            return roots;
+        }
+
+        roots = functions
             .Where(f => !f.IsImport)
             .OrderBy(f => f.Address)
             .ToList();
@@ -180,7 +456,7 @@ public static class CallGraphAnalyzer
 
     private static List<CallGraphFunction> BuildPltFunctions(
         byte[] data,
-        ElfAnalysis analysis,
+        BinaryAnalysis analysis,
         CancellationToken cancellationToken)
     {
         var pltSections = analysis.Sections
@@ -219,7 +495,7 @@ public static class CallGraphAnalyzer
 
     private static List<string> ReadDynamicSymbolNames(
         byte[] data,
-        ElfAnalysis analysis,
+        BinaryAnalysis analysis,
         CancellationToken cancellationToken)
     {
         var dynsym = analysis.Sections.FirstOrDefault(s => s.Name == ".dynsym" && s.Size > 0);
@@ -256,7 +532,7 @@ public static class CallGraphAnalyzer
 
     private static Dictionary<ulong, string> ReadPltRelocations(
         byte[] data,
-        ElfAnalysis analysis,
+        BinaryAnalysis analysis,
         List<string> symbolNames,
         CancellationToken cancellationToken)
     {
@@ -326,7 +602,7 @@ public static class CallGraphAnalyzer
 
     private static void ReadAArch64Plt(
         byte[] data,
-        ElfAnalysis analysis,
+        BinaryAnalysis analysis,
         SectionInfo section,
         Dictionary<ulong, string> gotToSymbol,
         List<CallGraphFunction> result,
@@ -382,7 +658,7 @@ public static class CallGraphAnalyzer
 
     private static void ReadX86Plt(
         byte[] data,
-        ElfAnalysis analysis,
+        BinaryAnalysis analysis,
         SectionInfo section,
         Dictionary<ulong, string> gotToSymbol,
         List<CallGraphFunction> result,
@@ -435,7 +711,7 @@ public static class CallGraphAnalyzer
         }
     }
 
-    private static CallGraphFunction CreateImport(string name, ulong address, ElfAnalysis analysis) => new()
+    private static CallGraphFunction CreateImport(string name, ulong address, BinaryAnalysis analysis) => new()
     {
         Name = name,
         DisplayName = CppDemangler.Demangle(name),
@@ -449,7 +725,7 @@ public static class CallGraphAnalyzer
 
     private static List<CallGraphEdge> ScanCalls(
         byte[] data,
-        ElfAnalysis analysis,
+        BinaryAnalysis analysis,
         FunctionIndex functions,
         Dictionary<ulong, CallGraphFunction> pltByAddress,
         CancellationToken cancellationToken,
@@ -460,12 +736,13 @@ public static class CallGraphAnalyzer
         int scannedBytes = 0;
         foreach (var section in analysis.Sections.Where(IsExecutableSection))
         {
-            if (section.Size == 0 || section.Offset >= (ulong)data.Length)
+            ulong scanSpan = section.ScanSize;
+            if (scanSpan == 0 || section.Offset >= (ulong)data.Length)
             {
                 continue;
             }
 
-            int length = (int)Math.Min(section.Size, (ulong)data.Length - section.Offset);
+            int length = (int)Math.Min(scanSpan, (ulong)data.Length - section.Offset);
             length = Math.Min(length, MaxScanBytes - scannedBytes);
             if (length <= 0)
             {
@@ -473,7 +750,7 @@ public static class CallGraphAnalyzer
             }
 
             scannedBytes += length;
-            ScanSection(data, analysis, section, length, functions, pltByAddress,
+            ScanSection(data, analysis, section, length, functions, pltByAddress, "plt",
                 accumulators, cancellationToken, ref unresolved);
             if (accumulators.Count >= MaxEdges)
             {
@@ -498,11 +775,12 @@ public static class CallGraphAnalyzer
 
     private static void ScanSection(
         byte[] data,
-        ElfAnalysis analysis,
+        BinaryAnalysis analysis,
         SectionInfo section,
         int length,
         FunctionIndex functions,
         Dictionary<ulong, CallGraphFunction> pltByAddress,
+        string importKind,
         Dictionary<(ulong Caller, ulong Callee, string Kind), EdgeAccumulator> accumulators,
         CancellationToken cancellationToken,
         ref int unresolved)
@@ -532,7 +810,7 @@ public static class CallGraphAnalyzer
                 long immediate = SignExtend(instruction & 0x03FFFFFF, 26) << 2;
                 ulong callSite = section.Address + (ulong)index;
                 ulong target = unchecked((ulong)((long)callSite + immediate));
-                AddEdge(callSite, target, isCall ? "call" : "tail", functions, pltByAddress,
+                AddEdge(callSite, target, isCall ? "call" : "tail", functions, pltByAddress, importKind,
                     accumulators, ref unresolved);
             }
         }
@@ -561,7 +839,7 @@ public static class CallGraphAnalyzer
                 long immediate = SignExtend(instruction & 0x00FFFFFF, 24) << 2;
                 ulong callSite = section.Address + (ulong)index;
                 ulong target = unchecked((ulong)((long)callSite + 8 + immediate));
-                AddEdge(callSite, target, isCall ? "call" : "tail", functions, pltByAddress,
+                AddEdge(callSite, target, isCall ? "call" : "tail", functions, pltByAddress, importKind,
                     accumulators, ref unresolved);
             }
         }
@@ -584,7 +862,7 @@ public static class CallGraphAnalyzer
                         ulong callSite = section.Address + (ulong)index;
                         ulong target = unchecked((ulong)((long)callSite + 5 + displacement));
                         AddEdge(callSite, target, opcode == 0xE8 ? "call" : "tail",
-                            functions, pltByAddress, accumulators, ref unresolved);
+                            functions, pltByAddress, importKind, accumulators, ref unresolved);
                     }
 
                     index += 4;
@@ -594,7 +872,7 @@ public static class CallGraphAnalyzer
                     sbyte displacement = unchecked((sbyte)data[absolute + 1]);
                     ulong callSite = section.Address + (ulong)index;
                     ulong target = unchecked((ulong)((long)callSite + 2 + displacement));
-                    AddEdge(callSite, target, "tail", functions, pltByAddress,
+                    AddEdge(callSite, target, "tail", functions, pltByAddress, importKind,
                         accumulators, ref unresolved);
                     index += 1;
                 }
@@ -608,6 +886,7 @@ public static class CallGraphAnalyzer
         string kind,
         FunctionIndex functions,
         Dictionary<ulong, CallGraphFunction> pltByAddress,
+        string importKind,
         Dictionary<(ulong Caller, ulong Callee, string Kind), EdgeAccumulator> accumulators,
         ref int unresolved)
     {
@@ -623,7 +902,7 @@ public static class CallGraphAnalyzer
         {
             if (callee.IsImport)
             {
-                finalKind = "plt";
+                finalKind = importKind;
             }
         }
         else if (!functions.TryGetStart(target, out callee))
@@ -660,18 +939,27 @@ public static class CallGraphAnalyzer
     }
 
     private static bool IsExecutableSection(SectionInfo section) =>
-        section.Size > 0 &&
-        section.Type == "PROGBITS" &&
+        section.ScanSize > 0 &&
+        section.Type is not ("BSS" or "NOBITS") &&
         section.Flags.Contains('X');
 
     private static bool IsSupported(ushort machine) => machine is 3 or 40 or 62 or 183;
 
-    private static string DescribeAnalysisMode(ElfAnalysis analysis) => analysis.Machine switch
+    private static bool IsPeSupported(ushort machine) => machine is 0x014C or 0x8664;
+
+    private static string DescribeAnalysisMode(BinaryAnalysis analysis) => analysis.Machine switch
     {
         183 => "ARM64：BL/B 直接调用 + PLT/GOT 导入解析",
         62 => "x86-64：E8/E9/EB 直接调用启发式 + PLT/GOT",
         3 => "x86：E8/E9/EB 直接调用启发式 + PLT/GOT",
         40 => "ARM32：ARM 模式 BL/B；Thumb 代码暂不解析",
+        _ => "暂不支持自动调用图"
+    };
+
+    private static string DescribePeAnalysisMode(BinaryAnalysis analysis) => analysis.Machine switch
+    {
+        0x8664 => "PE x86-64：E8/E9/EB 直接调用启发式 + IAT 导入 + .pdata 函数边界",
+        0x014C => "PE x86：E8/E9/EB 直接调用启发式 + IAT 导入解析",
         _ => "暂不支持自动调用图"
     };
 

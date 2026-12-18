@@ -11,11 +11,21 @@ $backend = Join-Path $root 'backend\retdec'
 $backendExe = Join-Path $backend 'bin\retdec-decompiler.exe'
 $dist = [System.IO.Path]::GetFullPath((Join-Path $root 'dist\SoDecompiler'))
 $expectedDist = [System.IO.Path]::GetFullPath((Join-Path $root 'dist\SoDecompiler'))
-$zip = Join-Path $root 'dist\SO-Decompiler-v1.0.0-win-x64.zip'
 
 if (-not (Test-Path -LiteralPath $project)) {
     throw "Project file not found: $project"
 }
+
+[xml]$projectXml = Get-Content -LiteralPath $project -Raw -Encoding UTF8
+$appVersion = [string]($projectXml.Project.PropertyGroup |
+    ForEach-Object { $_.Version } |
+    Where-Object { $_ } |
+    Select-Object -First 1)
+if ([string]::IsNullOrWhiteSpace($appVersion)) {
+    throw "Unable to read Version from $project"
+}
+
+$zip = Join-Path $root "dist\SO-Decompiler-v$appVersion-win-x64.zip"
 
 if (-not (Test-Path -LiteralPath $backendExe)) {
     throw "RetDec backend not found: $backendExe"

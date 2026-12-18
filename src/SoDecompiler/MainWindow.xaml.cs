@@ -7,6 +7,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -23,10 +24,11 @@ public partial class MainWindow : Window
 {
     private readonly SettingsService _settingsService = new();
     private readonly RetDecRunner _runner = new();
+    private readonly DotNetDecompiler _dotNetDecompiler = new();
     private readonly DispatcherTimer _elapsedTimer;
     private AppSettings _settings;
     private BackendInfo _backend = BackendInfo.Missing;
-    private ElfAnalysis? _analysis;
+    private BinaryAnalysis? _analysis;
     private IFixPatchResult? _ifixAnalysis;
     private ICollectionView? _symbolView;
     private ICollectionView? _stringView;
@@ -39,8 +41,16 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _analysisCancellation;
     private CancellationTokenSource? _decompileCancellation;
     private IHighlightingDefinition? _codeHighlighting;
+    private IHighlightingDefinition? _cSharpHighlighting;
     private string? _outputDirectory;
     private string? _codeOutputPath;
+    private bool _codeIsCSharp;
+    private const double DefaultCodeStructureWidth = 300;
+    private const int MaxCodeOutlineLength = 8_000_000;
+    private List<CodeTreeNode> _codeOutlineRoots = [];
+    private int _codeOutlineTotalCount;
+    private bool _suppressCodeOutlineFilter;
+    private bool _codeStructureVisible;
     private DateTime _operationStarted;
     private bool _isBusy;
     private bool _isClosing;
@@ -59,7 +69,7 @@ public partial class MainWindow : Window
         InitializeCodeEditor();
         RefreshBackendUi();
         UpdateThemeUi();
-        AppendLog("SO Decompiler v1.0.0 已启动。");
+        AppendLog($"SO Decompiler v{ProjectConstants.CurrentVersionText} 已启动。");
         AppendLog(_backend.IsReady
             ? $"已载入反编译内核：{_backend.ExecutablePath}"
             : "未找到 RetDec 后端，可点击左下角“配置”手工指定。");
@@ -69,9 +79,10 @@ public partial class MainWindow : Window
     {
         try
         {
-            _codeHighlighting =
-                HighlightingManager.Instance.GetDefinition("C++") ??
-                HighlightingManager.Instance.GetDefinition("C#");
+            IHighlightingDefinition? cpp = HighlightingManager.Instance.GetDefinition("C++");
+            IHighlightingDefinition? csharp = HighlightingManager.Instance.GetDefinition("C#");
+            _codeHighlighting = cpp ?? csharp;
+            _cSharpHighlighting = csharp ?? cpp;
             CodeEditor.SyntaxHighlighting = _codeHighlighting;
             CodeEditor.Options.EnableHyperlinks = false;
             CodeEditor.Options.EnableEmailHyperlinks = false;
@@ -84,6 +95,7 @@ public partial class MainWindow : Window
         catch
         {
             _codeHighlighting = null;
+            _cSharpHighlighting = null;
         }
     }
 
@@ -139,10 +151,11 @@ public partial class MainWindow : Window
 
         var dialog = new OpenFileDialog
         {
-            Title = "选择要分析的 ELF 共享库或 IFix 补丁",
+            Title = "选择要分析的 ELF 共享库、PE DLL/EXE 或 IFix 补丁",
             Filter =
-                "支持的文件 (*.so;*.elf;*.bytes;*.patch)|*.so;*.elf;*.bytes;*.patch|" +
+                "支持的文件 (*.so;*.elf;*.dll;*.exe;*.sys;*.bytes;*.patch)|*.so;*.elf;*.dll;*.exe;*.sys;*.bytes;*.patch|" +
                 "ELF 共享库 (*.so;*.elf)|*.so;*.elf|" +
+                "PE 可执行文件 (*.dll;*.exe;*.sys)|*.dll;*.exe;*.sys|" +
                 "IFix 补丁 (*.patch.bytes;*.bytes)|*.patch.bytes;*.bytes|" +
                 "所有文件 (*.*)|*.*",
             CheckFileExists = true,
@@ -319,11 +332,11 @@ public partial class MainWindow : Window
         var cancellation = new CancellationTokenSource();
         _analysisCancellation = cancellation;
         ResetForLoad(path);
-        SetBusy(true, "正在分析 ELF", "读取文件头、节表、符号与安全属性…");
+        SetBusy(true, "正在分析文件", "读取文件头、节表、符号与安全属性…");
 
         try
         {
-            var analysis = await ElfAnalyzer.AnalyzeAsync(path, cancellation.Token);
+            var analysis = await BinaryAnalyzer.AnalyzeAsync(path, cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             ApplyAnalysis(analysis);
             RememberRecentFile(analysis.FilePath, true);
@@ -332,22 +345,29 @@ public partial class MainWindow : Window
                 "分析完成",
                 $"{analysis.Architecture} · {analysis.NeededLibraries.Count} 个依赖 · {analysis.Symbols.Count} 个符号");
             AppendLog(
-                $"分析完成：{analysis.Architecture}，{analysis.SectionCount} 个节区，{analysis.SegmentCount} 个程序段，" +
-                $"{analysis.ImportCount} 个导入，{analysis.ExportCount} 个导出，{analysis.NeededLibraries.Count} 个动态依赖。");
+                $"分析完成：{analysis.BinaryFormat} {analysis.Architecture}，{analysis.SectionCount} 个节区，" +
+                $"{analysis.SegmentCount} 个程序段，{analysis.ImportCount} 个导入，{analysis.ExportCount} 个导出，" +
+                $"{analysis.NeededLibraries.Count} 个依赖。");
             AppendLog(
                 $"调用关系：{analysis.CallGraph.Functions.Count} 个函数，" +
                 $"{analysis.CallGraph.Edges.Count} 条调用边，" +
-                $"{analysis.CallGraph.Imports.Count} 个 PLT 导入" +
+                $"{analysis.CallGraph.Imports.Count} 个{(analysis.BinaryFormat == "PE" ? " IAT" : " PLT")}导入" +
                 (analysis.CallGraph.UnresolvedCallCount > 0
                     ? $"，{analysis.CallGraph.UnresolvedCallCount} 个未解析目标。"
                     : "。"));
+            if (analysis.IsManaged)
+            {
+                AppendLog(analysis.IsManagedIlOnly
+                    ? "检测到 .NET/CLI IL-only 程序集：将使用内置 .NET 反编译引擎还原 C# 代码。"
+                    : "检测到 .NET/CLI 混合模式程序集：将使用内置 .NET 反编译引擎还原托管 C# 代码。");
+            }
         }
         catch (OperationCanceledException)
         {
             if (!_isClosing)
             {
-                SetBusy(false, "已取消", "ELF 分析已取消。");
-                AppendLog("用户取消了 ELF 分析。");
+                SetBusy(false, "已取消", "文件分析已取消。");
+                AppendLog("用户取消了文件分析。");
             }
         }
         catch (Exception exception)
@@ -359,14 +379,14 @@ public partial class MainWindow : Window
             OverviewEmptyTitle.Text = "无法解析此文件";
             OverviewEmptyDetail.Text = exception.Message;
             HeaderBadgeText.Text = "无效文件";
-            SelectedFileMeta.Text = "ELF 解析失败";
+            SelectedFileMeta.Text = "文件解析失败";
             SetBusy(false, "分析失败", exception.Message);
             AppendLog($"分析失败：{exception.Message}");
             if (!_isClosing)
             {
                 MessageBox.Show(
                     this,
-                    $"无法分析该文件：\n\n{exception.Message}\n\n请确认它是有效的 ELF 共享库。",
+                    $"无法分析该文件：\n\n{exception.Message}\n\n请确认它是有效的 ELF 共享库或 PE（DLL/EXE）文件。",
                     "SO Decompiler",
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
@@ -410,19 +430,24 @@ public partial class MainWindow : Window
         IFixPseudoCodeBox.Clear();
         IFixIlBox.Clear();
         IFixTab.Visibility = Visibility.Collapsed;
-        SelectedFileKindText.Text = "ELF";
+        SelectedFileKindText.Text = "BIN";
+        DependencyTitleText.Text = "动态依赖";
+        DependenciesEmpty.Text = "无 DT_NEEDED 动态依赖";
+        BuildIdLabelText.Text = "BUILD ID";
+        SonameLabelText.Text = "SONAME";
+        RunpathLabelText.Text = "RUNPATH";
         DependenciesEmpty.Visibility = Visibility.Visible;
         SymbolFilterBox.Text = string.Empty;
         StringFilterBox.Text = string.Empty;
         CallTreeFilterBox.Text = string.Empty;
         CallGraphSummaryText.Text = "调用关系";
         CallGraphNoteText.Text = string.Empty;
-        CallTreeEmptyText.Text = "正在等待 ELF 分析…";
+        CallTreeEmptyText.Text = "正在等待文件分析…";
         CallTreeEmptyText.Visibility = Visibility.Visible;
         UpdateCallSelection(null);
         OverviewContent.Visibility = Visibility.Collapsed;
         OverviewEmptyState.Visibility = Visibility.Visible;
-        OverviewEmptyTitle.Text = "正在解析 ELF…";
+        OverviewEmptyTitle.Text = "正在解析文件…";
         OverviewEmptyDetail.Text = path;
         TitleFileText.Text = Path.GetFileName(path);
         TitlePathText.Text = path;
@@ -431,7 +456,7 @@ public partial class MainWindow : Window
         HeaderBadgeText.Text = "解析中";
         SelectedFileCard.Visibility = Visibility.Visible;
         SelectedFileName.Text = Path.GetFileName(path);
-        SelectedFileMeta.Text = "正在读取 ELF 结构…";
+        SelectedFileMeta.Text = "正在读取文件结构…";
         SelectedFileName.ToolTip = path;
         SelectedFileMeta.ToolTip = path;
         ResetOutputState();
@@ -657,45 +682,78 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ApplyAnalysis(ElfAnalysis analysis)
+    private void ApplyAnalysis(BinaryAnalysis analysis)
     {
         _analysis = analysis;
+        bool isPe = analysis.BinaryFormat == "PE";
+        CodeTab.Header = analysis.IsManaged ? "C# 代码" : "C 伪代码";
+        ResetCodeView(
+            "尚未生成反编译结果",
+            analysis.IsManaged
+                ? "点击左侧“开始反编译”还原 .NET C# 代码"
+                : "点击左侧“开始反编译”生成 C 伪代码");
         OverviewEmptyState.Visibility = Visibility.Collapsed;
         OverviewContent.Visibility = Visibility.Visible;
         TitleFileText.Text = analysis.FileName;
         TitlePathText.Text = analysis.FilePath;
         TitlePathText.ToolTip = analysis.FilePath;
-        HeaderBadgeText.Text = $"{analysis.ElfClassText} · {analysis.Architecture}";
+        HeaderBadgeText.Text = $"{analysis.ClassText} · {analysis.Architecture}";
         Title = $"SO Decompiler · {analysis.FileName}";
         SelectedFileCard.Visibility = Visibility.Visible;
+        SelectedFileKindText.Text = analysis.BinaryFormat;
         SelectedFileName.Text = analysis.FileName;
-        SelectedFileMeta.Text = $"{analysis.ElfClassText} · {analysis.Architecture} · {analysis.FileSizeText}";
+        SelectedFileMeta.Text = $"{analysis.ClassText} · {analysis.Architecture} · {analysis.FileSizeText}";
 
         ArchValue.Text = analysis.Architecture;
         ArchDetail.Text = analysis.ArchitectureLine;
         TypeValue.Text = analysis.FileType;
         TypeDetail.Text = analysis.OsAbi;
         SizeValue.Text = analysis.FileSizeText;
-        SizeDetail.Text = $"{analysis.SectionCount} 个节区 · {analysis.SegmentCount} 个程序段";
+        SizeDetail.Text = isPe
+            ? $"{analysis.SectionCount} 个节区 · {analysis.BinaryFormat}"
+            : $"{analysis.SectionCount} 个节区 · {analysis.SegmentCount} 个程序段";
         CountsValue.Text = $"{analysis.ImportCount} / {analysis.ExportCount}";
         CountsDetail.Text = "导入 / 导出";
 
         ShaText.Text = analysis.Sha256;
         ShaText.ToolTip = analysis.Sha256;
         EntryText.Text = analysis.EntryPointHex;
-        SonameText.Text = string.IsNullOrWhiteSpace(analysis.Soname) ? "—" : analysis.Soname;
-        SonameText.ToolTip = analysis.Soname;
-        RunpathText.Text = !string.IsNullOrWhiteSpace(analysis.RunPath)
-            ? analysis.RunPath
-            : !string.IsNullOrWhiteSpace(analysis.RPath)
-                ? $"RPATH · {analysis.RPath}"
-                : "—";
-        RunpathText.ToolTip = RunpathText.Text;
+
+        BuildIdLabelText.Text = isPe ? "PDB GUID / 时间戳" : "BUILD ID";
+        SonameLabelText.Text = isPe ? "IMAGE BASE" : "SONAME";
+        RunpathLabelText.Text = isPe ? "子系统" : "RUNPATH";
+        DependencyTitleText.Text = isPe ? "导入 DLL" : "动态依赖";
+        DependenciesEmpty.Text = isPe ? "无导入 DLL" : "无 DT_NEEDED 动态依赖";
+
+        if (isPe)
+        {
+            SonameText.Text = BinaryAnalysis.FormatAddress(analysis.ImageBase, analysis.Is64Bit);
+            SonameText.ToolTip = "首选加载基址，界面中的地址均按该基址显示。";
+            RunpathText.Text = string.IsNullOrWhiteSpace(analysis.Subsystem) ? "—" : analysis.Subsystem;
+            RunpathText.ToolTip = "PE Subsystem";
+        }
+        else
+        {
+            SonameText.Text = string.IsNullOrWhiteSpace(analysis.Soname) ? "—" : analysis.Soname;
+            SonameText.ToolTip = analysis.Soname;
+            RunpathText.Text = !string.IsNullOrWhiteSpace(analysis.RunPath)
+                ? analysis.RunPath
+                : !string.IsNullOrWhiteSpace(analysis.RPath)
+                    ? $"RPATH · {analysis.RPath}"
+                    : "—";
+            RunpathText.ToolTip = RunpathText.Text;
+        }
+
         BuildIdText.Text = analysis.BuildId ?? "—";
-        BuildIdText.ToolTip = analysis.BuildId;
-        AbiText.Text =
-            $"{analysis.OsAbi} · {analysis.SectionCount} 节 / {analysis.SegmentCount} 段" +
-            (analysis.HasDebugInfo ? " · 含调试信息" : string.Empty);
+        BuildIdText.ToolTip = isPe && !string.IsNullOrWhiteSpace(analysis.PdbPath)
+            ? analysis.PdbPath
+            : analysis.BuildId;
+        AbiText.Text = isPe
+            ? $"Windows PE · {analysis.SectionCount} 节" +
+              (analysis.HasDebugInfo ? " · 含调试信息" : string.Empty) +
+              (analysis.IsManaged ? " · .NET/CLI" : string.Empty)
+            : $"{analysis.OsAbi} · {analysis.SectionCount} 节 / {analysis.SegmentCount} 段" +
+              (analysis.HasDebugInfo ? " · 含调试信息" : string.Empty);
 
         DependencyCountText.Text = $"{analysis.NeededLibraries.Count} 项";
         if (analysis.NeededLibraries.Count > 0)
@@ -721,7 +779,7 @@ public partial class MainWindow : Window
 
         SectionCountText.Text = $"节区 · {analysis.SectionCount}";
         SectionsGrid.ItemsSource = analysis.Sections;
-        SegmentCountText.Text = $"程序段 · {analysis.SegmentCount}";
+        SegmentCountText.Text = isPe ? "程序段 · PE 无段表" : $"程序段 · {analysis.SegmentCount}";
         SegmentsGrid.ItemsSource = analysis.Segments;
 
         StringCountText.Text = $"{analysis.Strings.Count} 条字符串";
@@ -1170,7 +1228,9 @@ public partial class MainWindow : Window
         CallSelectionMeta.Text =
             $"{function.AddressText} · {function.KindText} · {function.SizeText} bytes\n{function.Name}";
         CallSelectionHint.Text = function.IsImport
-            ? "这是 PLT 导入符号，没有本地函数体。"
+            ? (_analysis?.BinaryFormat == "PE"
+                ? "这是 IAT 导入符号，没有本地函数体。"
+                : "这是 PLT 导入符号，没有本地函数体。")
             : node.IsCycle
                 ? "该节点是祖先函数的递归引用，不再继续展开。"
                 : graph.HasCallees(function.Address)
@@ -1218,7 +1278,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!_backend.IsReady && !ConfigureBackend())
+        if (!_analysis.IsManaged && !_backend.IsReady && !ConfigureBackend())
         {
             return;
         }
@@ -1234,7 +1294,7 @@ public partial class MainWindow : Window
                 baseName = "decompiled";
             }
 
-            outputPath = Path.Combine(jobDirectory, baseName + ".c");
+            outputPath = Path.Combine(jobDirectory, baseName + (_analysis.IsManaged ? ".cs" : ".c"));
         }
         catch (Exception exception)
         {
@@ -1247,13 +1307,42 @@ public partial class MainWindow : Window
             return;
         }
 
-        await RunDecompileAsync(jobDirectory, outputPath, null, false);
+        if (_analysis.IsManaged)
+        {
+            await RunDecompileAsync(
+                jobDirectory,
+                outputPath,
+                null,
+                false,
+                "正在反编译 .NET 程序集",
+                "解析程序集元数据并还原 C# 类型与方法…",
+                "========== 开始反编译 .NET 程序集 ==========");
+        }
+        else
+        {
+            await RunDecompileAsync(jobDirectory, outputPath, null, false);
+        }
     }
 
     private async void DecompileSelectionButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy || _analysis is null ||
-            _selectedCallNode?.Function is not { IsImport: false } function ||
+        if (_isBusy || _analysis is null)
+        {
+            return;
+        }
+
+        if (_analysis.IsManaged)
+        {
+            MessageBox.Show(
+                this,
+                "这是 .NET/CLI 托管程序集。\n\n请直接点击左侧“开始反编译”，使用内置 .NET 反编译引擎还原完整 C# 代码。",
+                "SO Decompiler",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        if (_selectedCallNode?.Function is not { IsImport: false } function ||
             function.Size == 0)
         {
             return;
@@ -1334,6 +1423,8 @@ public partial class MainWindow : Window
             return;
         }
 
+        bool managed = _analysis.IsManaged;
+        string outputKind = managed ? "C# 代码" : "C 伪代码";
         var cancellation = new CancellationTokenSource();
         _decompileCancellation = cancellation;
         _outputDirectory = jobDirectory;
@@ -1341,7 +1432,9 @@ public partial class MainWindow : Window
         OpenOutputFromCodeButton.IsEnabled = true;
         ResetCodeView(
             string.Empty,
-            decodeOnly ? "RetDec 正在反编译选中函数…" : "RetDec 正在生成 C 伪代码…");
+            managed
+                ? "正在使用内置 .NET 反编译引擎还原 C# 代码…"
+                : decodeOnly ? "RetDec 正在反编译选中函数…" : "RetDec 正在生成 C 伪代码…");
         CodePathText.Text = outputPath;
         CodePathText.ToolTip = outputPath;
         SetBusy(true, busyTitle, busyDetail);
@@ -1359,14 +1452,20 @@ public partial class MainWindow : Window
 
         try
         {
-            DecompileResult result = await _runner.DecompileAsync(
-                _analysis.FilePath,
-                outputPath,
-                _backend,
-                progress,
-                cancellation.Token,
-                selectRange,
-                decodeOnly);
+            DecompileResult result = managed
+                ? await _dotNetDecompiler.DecompileAsync(
+                    _analysis.FilePath,
+                    outputPath,
+                    progress,
+                    cancellation.Token)
+                : await _runner.DecompileAsync(
+                    _analysis.FilePath,
+                    outputPath,
+                    _backend,
+                    progress,
+                    cancellation.Token,
+                    selectRange,
+                    decodeOnly);
 
             if (result.Success && result.OutputPath is not null)
             {
@@ -1377,22 +1476,37 @@ public partial class MainWindow : Window
                 SetBusy(
                     false,
                     "反编译完成",
-                    $"已生成 C 伪代码 · {result.Duration.TotalSeconds:0.0} 秒 · {Path.GetFileName(result.OutputPath)}");
+                    $"已生成 {outputKind} · {result.Duration.TotalSeconds:0.0} 秒 · {Path.GetFileName(result.OutputPath)}");
                 StatusFooterText.Text = $"反编译完成 · {Path.GetFileName(result.OutputPath)}";
                 AppendLog($"反编译成功：{result.OutputPath}");
                 MainTabs.SelectedItem = CodeTab;
             }
             else
             {
-                bool simdFailure =
-                    result.Log.Contains("extractVectorValue", StringComparison.OrdinalIgnoreCase) ||
-                    result.Log.Contains("Unknown VESS type", StringComparison.OrdinalIgnoreCase);
-                SetBusy(false, "反编译失败", $"RetDec 退出码 {result.ExitCode}，请查看运行日志。");
-                AppendLog($"反编译失败，ExitCode={result.ExitCode}");
+                bool simdFailure = !managed &&
+                    (result.Log.Contains("extractVectorValue", StringComparison.OrdinalIgnoreCase) ||
+                     result.Log.Contains("Unknown VESS type", StringComparison.OrdinalIgnoreCase));
+                SetBusy(
+                    false,
+                    "反编译失败",
+                    managed
+                        ? "C# 反编译失败，请查看运行日志。"
+                        : $"RetDec 退出码 {result.ExitCode}，请查看运行日志。");
+                AppendLog(managed
+                    ? $"C# 反编译失败，ExitCode={result.ExitCode}"
+                    : $"反编译失败，ExitCode={result.ExitCode}");
+                if (!string.IsNullOrWhiteSpace(result.Log))
+                {
+                    AppendLog(result.Log.TrimEnd());
+                }
+
                 MainTabs.SelectedItem = simdFailure ? CallTreeTab : LogTab;
                 MessageBox.Show(
                     this,
-                    simdFailure
+                    managed
+                        ? "未能从该 .NET 程序集生成 C# 代码。请切换到“日志”页查看详细输出。\n\n" +
+                          "若目标程序集依赖其他 DLL，请确保依赖文件与目标位于同一目录。"
+                        : simdFailure
                         ? "RetDec 在当前架构遇到了不支持的 SIMD 指令。\n\n" +
                           "请切换到“调用树”页，选中需要看的函数后点击“反编译选中函数”，" +
                           "只处理该函数区间通常可以绕过这个限制。"
@@ -1406,7 +1520,7 @@ public partial class MainWindow : Window
         {
             if (!_isClosing)
             {
-                SetBusy(false, "反编译已取消", "输出目录中可能保留了部分中间文件。");
+                SetBusy(false, "反编译已取消", managed ? "未生成 C# 代码。" : "输出目录中可能保留了部分中间文件。");
                 AppendLog("用户取消了反编译。");
             }
         }
@@ -1439,6 +1553,9 @@ public partial class MainWindow : Window
 
     private async Task LoadGeneratedCodeAsync(string path)
     {
+        bool isCSharp = string.Equals(Path.GetExtension(path), ".cs", StringComparison.OrdinalIgnoreCase);
+        _codeIsCSharp = isCSharp;
+        CodeTab.Header = isCSharp ? "C# 代码" : "C 伪代码";
         var info = new FileInfo(path);
         if (info.Length > 64L * 1024 * 1024)
         {
@@ -1451,8 +1568,23 @@ public partial class MainWindow : Window
         }
 
         string code = await File.ReadAllTextAsync(path);
+        List<CodeTreeNode>? outline = null;
+        if (code.Length <= MaxCodeOutlineLength)
+        {
+            try
+            {
+                outline = await Task.Run(() => CodeOutlineParser.Parse(code, isCSharp));
+            }
+            catch
+            {
+                outline = [];
+            }
+        }
+
         _codeOutputPath = path;
-        CodeEditor.SyntaxHighlighting = code.Length <= 8_000_000 ? _codeHighlighting : null;
+        CodeEditor.SyntaxHighlighting = code.Length <= 8_000_000
+            ? (isCSharp ? _cSharpHighlighting ?? _codeHighlighting : _codeHighlighting)
+            : null;
         CodeEditor.Text = code;
         CodeEditor.Visibility = Visibility.Visible;
         CodeEmptyState.Visibility = Visibility.Collapsed;
@@ -1461,25 +1593,41 @@ public partial class MainWindow : Window
         CopyCodeButton.IsEnabled = true;
         SaveCodeButton.IsEnabled = true;
         OpenOutputFromCodeButton.IsEnabled = true;
-        StatusFooterText.Text = $"C 伪代码已载入 · {FileSizeFormatter.Format(info.Length)}";
+        if (outline is not null)
+        {
+            ApplyCodeOutline(outline);
+        }
+        else
+        {
+            ClearCodeOutline();
+            HideCodeStructurePanel();
+        }
+
+        StatusFooterText.Text = $"{(isCSharp ? "C# 代码" : "C 伪代码")}已载入 · {FileSizeFormatter.Format(info.Length)}";
     }
 
     private void ResetOutputState()
     {
         _outputDirectory = null;
         _codeOutputPath = null;
+        _codeIsCSharp = false;
+        CodeTab.Header = "反编译代码";
         HeaderOpenOutputButton.IsEnabled = false;
         OpenOutputFromCodeButton.IsEnabled = false;
         CopyCodeButton.IsEnabled = false;
         SaveCodeButton.IsEnabled = false;
-        ResetCodeView("尚未生成 C 伪代码", "载入 .so 文件后点击左侧“开始反编译”");
+        ResetCodeView("尚未生成反编译结果", "载入 .so / .dll / .exe 文件后点击左侧“开始反编译”");
     }
 
     private void ResetCodeView(string emptyTitle, string emptyDescription)
     {
+        ClearCodeOutline();
+        HideCodeStructurePanel();
         CodeEditor.Text = string.Empty;
         CodeEditor.SyntaxHighlighting = _codeHighlighting;
         CodeEditor.Visibility = Visibility.Collapsed;
+        CopyCodeButton.IsEnabled = false;
+        SaveCodeButton.IsEnabled = false;
         CodeEmptyState.Visibility = Visibility.Visible;
         if (CodeEmptyState.Children.Count >= 3)
         {
@@ -1496,6 +1644,302 @@ public partial class MainWindow : Window
 
         CodePathText.Text = "尚未生成";
         CodePathText.ToolTip = null;
+    }
+
+    private void ApplyCodeOutline(List<CodeTreeNode> roots)
+    {
+        _codeOutlineRoots = roots;
+        _codeOutlineTotalCount = CountCodeOutlineNodes(roots);
+        _suppressCodeOutlineFilter = true;
+        CodeOutlineFilterBox.Text = string.Empty;
+        _suppressCodeOutlineFilter = false;
+        ShowCodeStructurePanel();
+        RebuildCodeOutline(string.Empty);
+    }
+
+    private void ClearCodeOutline()
+    {
+        _suppressCodeOutlineFilter = true;
+        CodeOutlineFilterBox.Text = string.Empty;
+        _suppressCodeOutlineFilter = false;
+        _codeOutlineRoots = [];
+        _codeOutlineTotalCount = 0;
+        CodeTreeView.ItemsSource = null;
+        CodeOutlineCountText.Text = "0 项";
+        CodeOutlineExpandAllButton.IsEnabled = false;
+        CodeOutlineCollapseAllButton.IsEnabled = false;
+        CodeTreeEmptyText.Text = "生成代码后显示结构";
+        CodeTreeEmptyText.Visibility = Visibility.Visible;
+    }
+
+    private void ShowCodeStructurePanel()
+    {
+        _codeStructureVisible = true;
+        CodeStructureColumn.MinWidth = 220;
+        CodeStructureColumn.MaxWidth = 460;
+        CodeStructureColumn.Width = new GridLength(DefaultCodeStructureWidth);
+        CodeStructureSplitterColumn.MinWidth = 10;
+        CodeStructureSplitterColumn.Width = new GridLength(10);
+        CodeStructurePanel.Visibility = Visibility.Visible;
+        CodeStructureSplitter.Visibility = Visibility.Visible;
+    }
+
+    private void HideCodeStructurePanel()
+    {
+        _codeStructureVisible = false;
+        CodeStructureColumn.MinWidth = 0;
+        CodeStructureColumn.MaxWidth = double.PositiveInfinity;
+        CodeStructureColumn.Width = new GridLength(0);
+        CodeStructureSplitterColumn.MinWidth = 0;
+        CodeStructureSplitterColumn.Width = new GridLength(0);
+        CodeStructurePanel.Visibility = Visibility.Collapsed;
+        CodeStructureSplitter.Visibility = Visibility.Collapsed;
+    }
+
+    private void RebuildCodeOutline(string filter)
+    {
+        filter = filter.Trim();
+        bool filtering = filter.Length > 0;
+        List<CodeTreeNode> displayRoots;
+        int visibleCount;
+        if (filtering)
+        {
+            displayRoots = FilterCodeOutline(_codeOutlineRoots, filter, out visibleCount);
+        }
+        else
+        {
+            ApplyDefaultCodeOutlineExpansion(_codeOutlineRoots);
+            displayRoots = _codeOutlineRoots;
+            visibleCount = _codeOutlineTotalCount;
+        }
+
+        CodeTreeView.ItemsSource = null;
+        CodeTreeView.ItemsSource = displayRoots;
+        CodeOutlineCountText.Text = filtering
+            ? $"{visibleCount} 项匹配"
+            : $"{_codeOutlineTotalCount} 项";
+        bool hasStructure = _codeOutlineTotalCount > 0;
+        CodeOutlineExpandAllButton.IsEnabled = hasStructure;
+        CodeOutlineCollapseAllButton.IsEnabled = hasStructure;
+        CodeTreeEmptyText.Text = hasStructure
+            ? "没有匹配的代码结构"
+            : "未识别到可导航的代码结构";
+        CodeTreeEmptyText.Visibility = visibleCount == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static void ApplyDefaultCodeOutlineExpansion(List<CodeTreeNode> roots)
+    {
+        if (roots.Count == 0)
+        {
+            return;
+        }
+
+        bool expandSingleRoot = roots.Count == 1;
+        foreach (CodeTreeNode root in roots)
+        {
+            root.IsExpanded = root.Children.Count > 0 &&
+                (root.Kind == CodeNodeKind.Namespace || expandSingleRoot);
+        }
+    }
+
+    private static List<CodeTreeNode> FilterCodeOutline(
+        List<CodeTreeNode> source,
+        string filter,
+        out int visibleCount)
+    {
+        visibleCount = 0;
+        var result = new List<CodeTreeNode>();
+        foreach (CodeTreeNode node in source)
+        {
+            CodeTreeNode? filtered = FilterCodeOutlineNode(node, filter, ref visibleCount);
+            if (filtered is not null)
+            {
+                result.Add(filtered);
+            }
+        }
+
+        return result;
+    }
+
+    private static CodeTreeNode? FilterCodeOutlineNode(
+        CodeTreeNode node,
+        string filter,
+        ref int visibleCount)
+    {
+        if (node.SearchText.Contains(filter, StringComparison.OrdinalIgnoreCase))
+        {
+            CodeTreeNode clone = node.CloneShallow(isExpanded: node.Children.Count > 0);
+            int subtreeCount = 0;
+            foreach (CodeTreeNode child in node.Children)
+            {
+                clone.Children.Add(CloneCodeOutlineSubtree(child, ref subtreeCount));
+            }
+
+            visibleCount += 1 + subtreeCount;
+            return clone;
+        }
+
+        var matchedChildren = new List<CodeTreeNode>();
+        int childCount = 0;
+        foreach (CodeTreeNode child in node.Children)
+        {
+            CodeTreeNode? filteredChild = FilterCodeOutlineNode(child, filter, ref childCount);
+            if (filteredChild is not null)
+            {
+                matchedChildren.Add(filteredChild);
+            }
+        }
+
+        if (matchedChildren.Count == 0)
+        {
+            return null;
+        }
+
+        CodeTreeNode parentClone = node.CloneShallow(isExpanded: true);
+        foreach (CodeTreeNode child in matchedChildren)
+        {
+            parentClone.Children.Add(child);
+        }
+
+        visibleCount += 1 + childCount;
+        return parentClone;
+    }
+
+    private static CodeTreeNode CloneCodeOutlineSubtree(CodeTreeNode node, ref int count)
+    {
+        CodeTreeNode clone = node.CloneShallow(isExpanded: false);
+        count++;
+        foreach (CodeTreeNode child in node.Children)
+        {
+            clone.Children.Add(CloneCodeOutlineSubtree(child, ref count));
+        }
+
+        return clone;
+    }
+
+    private static int CountCodeOutlineNodes(IEnumerable<CodeTreeNode> nodes)
+    {
+        int count = 0;
+        foreach (CodeTreeNode node in nodes)
+        {
+            count += 1 + CountCodeOutlineNodes(node.Children);
+        }
+
+        return count;
+    }
+
+    private void CodeOutlineFilterBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressCodeOutlineFilter || CodeTreeView is null)
+        {
+            return;
+        }
+
+        RebuildCodeOutline(CodeOutlineFilterBox.Text);
+    }
+
+    private void CodeTreeView_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+    {
+        LocateCodeNode(e.NewValue as CodeTreeNode);
+    }
+
+    private void CodeTreeView_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is not DependencyObject source ||
+            FindVisualAncestor<ToggleButton>(source) is not null)
+        {
+            return;
+        }
+
+        if (ItemsControl.ContainerFromElement(CodeTreeView, source) is TreeViewItem item &&
+            ReferenceEquals(item.DataContext, CodeTreeView.SelectedItem) &&
+            item.DataContext is CodeTreeNode node)
+        {
+            LocateCodeNode(node);
+        }
+    }
+
+    private void LocateCodeNode(CodeTreeNode? node)
+    {
+        if (node is null || !_codeStructureVisible)
+        {
+            return;
+        }
+
+        var document = CodeEditor.Document;
+        if (document is null || document.LineCount == 0)
+        {
+            return;
+        }
+
+        int lineNumber = Math.Clamp(node.StartLine, 1, document.LineCount);
+        var line = document.GetLineByNumber(lineNumber);
+        string lineText = document.GetText(line.Offset, line.Length);
+        int indent = 0;
+        while (indent < lineText.Length && char.IsWhiteSpace(lineText[indent]))
+        {
+            indent++;
+        }
+
+        if (line.Length > indent)
+        {
+            CodeEditor.Select(line.Offset + indent, line.Length - indent);
+        }
+        else
+        {
+            CodeEditor.Select(line.Offset, 0);
+        }
+
+        CodeEditor.ScrollTo(lineNumber, Math.Clamp(node.StartColumn, 1, Math.Max(1, line.Length)));
+        StatusFooterText.Text = $"已定位到第 {lineNumber} 行 · {node.KindText} {node.DisplayName}";
+    }
+
+    private void CodeOutlineExpandAllButton_Click(object sender, RoutedEventArgs e)
+    {
+        SetCodeOutlineExpanded(GetDisplayedCodeOutlineRoots(), expanded: true);
+    }
+
+    private void CodeOutlineCollapseAllButton_Click(object sender, RoutedEventArgs e)
+    {
+        SetCodeOutlineExpanded(GetDisplayedCodeOutlineRoots(), expanded: false);
+    }
+
+    private IEnumerable<CodeTreeNode> GetDisplayedCodeOutlineRoots()
+    {
+        return CodeTreeView.ItemsSource as IEnumerable<CodeTreeNode> ?? [];
+    }
+
+    private static void SetCodeOutlineExpanded(IEnumerable<CodeTreeNode> nodes, bool expanded)
+    {
+        foreach (CodeTreeNode node in nodes)
+        {
+            if (node.Children.Count == 0)
+            {
+                continue;
+            }
+
+            node.IsExpanded = expanded;
+            SetCodeOutlineExpanded(node.Children, expanded);
+        }
+    }
+
+    private static T? FindVisualAncestor<T>(DependencyObject? element)
+        where T : DependencyObject
+    {
+        DependencyObject? current = element;
+        while (current is not null)
+        {
+            if (current is T match)
+            {
+                return match;
+            }
+
+            current = current is ContentElement content
+                ? ContentOperations.GetParent(content) ?? (content as FrameworkContentElement)?.Parent
+                : VisualTreeHelper.GetParent(current);
+        }
+
+        return null;
     }
 
     private void SetBusy(bool busy, string status, string detail)
@@ -1559,9 +2003,11 @@ public partial class MainWindow : Window
             ? "取消当前任务"
             : _ifixAnalysis is not null
                 ? "IFix 补丁已直接解析为 IL 与伪 C#，不需要 RetDec。"
-            : !_backend.IsReady && _analysis is not null
-                ? "尚未配置 RetDec 后端，点击后可选择"
-                : null;
+                : _analysis?.IsManaged == true
+                    ? "使用内置 .NET 反编译引擎生成 C# 代码"
+                    : !_backend.IsReady && _analysis is not null
+                        ? "尚未配置 RetDec 后端，点击后可选择"
+                        : null;
     }
 
     private void ThemeToggleButton_Click(object sender, RoutedEventArgs e)
@@ -1723,7 +2169,7 @@ public partial class MainWindow : Window
         try
         {
             Clipboard.SetText(CodeEditor.Text);
-            StatusFooterText.Text = "C 伪代码已复制到剪贴板";
+            StatusFooterText.Text = $"{(_codeIsCSharp ? "C# 代码" : "C 伪代码")}已复制到剪贴板";
         }
         catch (Exception exception)
         {
@@ -1746,12 +2192,16 @@ public partial class MainWindow : Window
         string baseName = _analysis is not null
             ? Path.GetFileNameWithoutExtension(_analysis.FileName)
             : Path.GetFileNameWithoutExtension(_codeOutputPath) ?? "decompiled";
+        string kind = _codeIsCSharp ? "C# 代码" : "C 伪代码";
+        string extension = _codeIsCSharp ? ".cs" : ".c";
         var dialog = new SaveFileDialog
         {
-            Title = "保存 C 伪代码",
-            Filter = "C 源文件 (*.c)|*.c|文本文件 (*.txt)|*.txt|所有文件 (*.*)|*.*",
-            DefaultExt = ".c",
-            FileName = baseName + ".c",
+            Title = $"保存 {kind}",
+            Filter = _codeIsCSharp
+                ? "C# 源文件 (*.cs)|*.cs|文本文件 (*.txt)|*.txt|所有文件 (*.*)|*.*"
+                : "C 源文件 (*.c)|*.c|文本文件 (*.txt)|*.txt|所有文件 (*.*)|*.*",
+            DefaultExt = extension,
+            FileName = baseName + extension,
             AddExtension = true
         };
 
@@ -1769,7 +2219,7 @@ public partial class MainWindow : Window
         {
             await File.WriteAllTextAsync(dialog.FileName, CodeEditor.Text, new UTF8Encoding(false));
             StatusFooterText.Text = $"已保存：{dialog.FileName}";
-            AppendLog($"C 伪代码已另存为：{dialog.FileName}");
+            AppendLog($"{kind}已另存为：{dialog.FileName}");
         }
         catch (Exception exception)
         {
@@ -1854,7 +2304,7 @@ public partial class MainWindow : Window
         {
             MessageBox.Show(
                 this,
-                "请拖入 .so 文件或 IFix 补丁，而不是文件夹。",
+                "请拖入 .so / .dll / .exe 文件或 IFix 补丁，而不是文件夹。",
                 "SO Decompiler",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);

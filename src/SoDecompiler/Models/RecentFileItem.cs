@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.IO;
 
 namespace SoDecompiler.Models;
@@ -35,10 +36,41 @@ public sealed class RecentFileItem
         {
             using FileStream stream = File.OpenRead(path);
             Span<byte> header = stackalloc byte[8];
-            return stream.Read(header) == header.Length &&
-                   header.SequenceEqual("IFIXPKG1"u8)
-                ? "IFX"
-                : "ELF";
+            int read = stream.Read(header);
+            if (read == header.Length && header.SequenceEqual("IFIXPKG1"u8))
+            {
+                return "IFX";
+            }
+
+            if (read >= 4 && header[0] == 0x7f && header[1] == (byte)'E' &&
+                header[2] == (byte)'L' && header[3] == (byte)'F')
+            {
+                return "ELF";
+            }
+
+            if (read >= 2 && header[0] == (byte)'M' && header[1] == (byte)'Z' &&
+                stream.Length >= 64)
+            {
+                stream.Position = 0x3C;
+                Span<byte> peOffsetBytes = stackalloc byte[4];
+                if (stream.Read(peOffsetBytes) == 4)
+                {
+                    int peOffset = BinaryPrimitives.ReadInt32LittleEndian(peOffsetBytes);
+                    if (peOffset >= 0 && peOffset <= stream.Length - 4)
+                    {
+                        stream.Position = peOffset;
+                        Span<byte> signature = stackalloc byte[4];
+                        if (stream.Read(signature) == 4 &&
+                            signature[0] == (byte)'P' && signature[1] == (byte)'E' &&
+                            signature[2] == 0 && signature[3] == 0)
+                        {
+                            return "PE";
+                        }
+                    }
+                }
+            }
+
+            return "BIN";
         }
         catch
         {
