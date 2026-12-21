@@ -61,6 +61,7 @@ public partial class MainWindow : Window
         _settings.RecentFiles ??= [];
         ThemeManager.Apply(ThemeManager.Parse(_settings.Theme));
         InitializeComponent();
+        AppVersionText.Text = $"v{ProjectConstants.CurrentVersionText}";
         RecentFilesList.ItemsSource = _recentFiles;
         RefreshRecentFiles();
         Activated += (_, _) => RefreshRecentFiles();

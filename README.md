@@ -2,6 +2,8 @@
 
 一个面向 Windows 10/11 的 ELF `.so`、PE 原生 `.dll` / `.exe` 与 .NET 程序集（`.dll` / `.exe`）静态分析与反编译桌面工具，也可直接分析腾讯 InjectFix 的 `IFIXPKG1` 热更补丁。
 
+当前版本：`v1.1.1` · [下载最新版](https://github.com/suboy1219/so-decompiler/releases/latest) · [查看全部发布](https://github.com/suboy1219/so-decompiler/releases)
+
 - 拖入 ELF、PE 或 .NET 文件后，可以查看文件结构、依赖、导入导出符号、节区、字符串和安全属性；原生 ELF/PE 可按调用树查看函数关系并调用内置 RetDec 生成 C 伪代码，.NET/CLI 程序集则由内置 ILSpy 引擎还原为 C# 代码。
 - 拖入 IFix 补丁则可直接查看被覆盖的方法、IFix IL 和启发式伪 C#。
 
@@ -28,20 +30,26 @@
 - 在“C 伪代码 / C# 代码”页左侧显示可折叠代码结构树，按命名空间、类型、成员分层展示；支持搜索筛选、展开/折叠全部与点击定位到对应行，分隔条可拖动调整宽度。
 - 支持含中文/空格的文件名和输出目录。
 - 支持亮色/暗色主题切换，选择会自动保存。
-- 首页保留最近成功分析的 ELF/PE/IFix 文件记录，可一键重新打开或清空。
+- 首页保留最近成功分析的 ELF/PE/.NET/IFix 文件记录，可一键重新打开或清空。
 - 应用内“帮助”提供 GitHub 项目主页、使用说明和检测更新入口。
 - 检测更新读取 GitHub 最新正式发布版，覆盖已最新、发现新版、暂无正式版和网络失败反馈。
 - 所有分析都在本机离线完成，不会执行目标 `.so` / `.dll` / `.exe`，也不会上传文件。
 
-## 直接运行
+## 下载与运行
 
-发行版路径：
+前往 [GitHub Releases](https://github.com/suboy1219/so-decompiler/releases/latest) 下载最新版：
+
+```text
+SO-Decompiler-v1.1.1-win-x64.zip
+```
+
+解压后双击 `SoDecompiler.exe` 即可运行。这是自包含的 Windows x64 程序，不需要另外安装 .NET、Java 或 RetDec。
+
+从源码构建后的发行版路径：
 
 ```text
 dist\SoDecompiler\SoDecompiler.exe
 ```
-
-这是自包含的 Windows x64 程序，不需要另外安装 .NET、Java 或 RetDec。
 
 1. 双击 `SoDecompiler.exe`。
 2. 拖入 `.so` / `.dll` / `.exe` 文件或 `.patch.bytes` 补丁，或点击“选择 .so / .dll / .exe / 补丁”。
@@ -182,7 +190,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1
 
 ```text
 dist\SoDecompiler\SoDecompiler.exe
-dist\SO-Decompiler-v1.1.0-win-x64.zip
+dist\SO-Decompiler-v1.1.1-win-x64.zip
 ```
 
 ## 实现说明
@@ -218,6 +226,20 @@ dist\SO-Decompiler-v1.1.0-win-x64.zip
 - 代码结构树对复杂 C# 与 C 伪代码的结构解析、搜索筛选与行定位，以及默认输出分区按剩余空间自动选择。
 
 详见 `tests/README.md`。
+
+## 更新日志
+
+### v1.1.1
+
+- 修复主界面版本徽标固定显示 `v1.0` 的问题，现自动读取应用版本。
+- 主界面副标题与 README 补齐 `.NET` 反编译能力说明。
+- 完善 README 的下载入口、发行包说明与更新日志。
+
+### v1.1.0
+
+- 新增 PE（DLL / EXE / SYS）解析与 IAT 调用树。
+- 新增 .NET/CLI 程序集识别与 C# 反编译。
+- 新增代码结构树与按剩余空间自动选择输出目录。
 
 ## 第三方组件
 

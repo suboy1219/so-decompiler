@@ -787,7 +787,7 @@
                                    FontSize="17"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextBrush}" />
-                        <TextBlock Text="ELF / PE / IFix 分析工作台"
+                        <TextBlock Text="ELF / PE / .NET / IFix 分析工作台"
                                    Margin="0,2,0,0"
                                    FontSize="11"
                                    Foreground="{DynamicResource MutedBrush}" />
@@ -797,7 +797,8 @@
                             Background="{DynamicResource PillAltBackgroundBrush}"
                             VerticalAlignment="Top"
                             Padding="7,3">
-                        <TextBlock Text="v1.0"
+                        <TextBlock x:Name="AppVersionText"
+                                   Text=""
                                    FontFamily="Consolas"
                                    FontSize="9.5"
                                    Foreground="{DynamicResource MutedBrush}" />
